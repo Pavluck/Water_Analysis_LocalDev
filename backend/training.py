@@ -10,8 +10,6 @@ COMPLETE
 - Separate backbone/head learning rates
 - Weight decay and gradient clipping
 - Checkpoint based on validation accuracy
-TODO
-- Training history and misclassified-image exports
 """
 
 # ~~~~~ imports & dependencies ~~~~~~~
@@ -295,6 +293,42 @@ def main():
     with open(os.path.splitext(NAME)[0] + 'history.json', 'w') as f:
         json.dump(history, f)
     print(f"Saved history to {os.path.splitext(NAME)[0] + 'history.json'}")
+
+
+"""
+Resnet-20 Logic 
+Custom 20-layer residual backbone : 64 - 128 - 256
+Calls Resnet18 for data augmentation, data loading, validation 
+Fine-tunes with some extra water images and videos
+"""
+import argparse
+import csv
+import json
+import random
+import tempfile
+from collections import Counter
+from pathlib import Path
+# Logic Imports
+import cv2
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import ConcatDataset, DataLoader
+from PIL import Image
+# Model Imports
+import ResNet18, SpringTraining
+# ~~ Load Data ~~
+Training_Images = r"WaterData\train"
+Training_Labels = r"WaterData\train\_annotations.csv"
+Test_Images = r"WaterData\valid"
+Test_Labels = r"WaterData\valid\_annotations.csv"
+xtra_data = Path(__file__).resolve().parent.parent / "additional_data"
+
+xtra_data.mkdir(parents=True, exist_ok=True)
+frame_dir = xtra_data / "frames"
+frame_dir.mkdir(parents=True, exist_ok=True)
+edge_train_annotations = xtra_data / "edge_train_annotations.csv"
+edge_validation_annotations = xtra_data / "edge_validation_annotations.csv"
 
 if __name__ == '__main__':
     print("~~~~~˚❀༉‧~~~~~~")
