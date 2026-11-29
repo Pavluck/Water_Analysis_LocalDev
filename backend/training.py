@@ -330,6 +330,49 @@ frame_dir.mkdir(parents=True, exist_ok=True)
 edge_train_annotations = xtra_data / "edge_train_annotations.csv"
 edge_validation_annotations = xtra_data / "edge_validation_annotations.csv"
 
+# ~~ Global Constants ~~
+MODEL = "CNNv2.81.pth"
+stats = "CNNv2.81_history.json"
+Matches = {"potable": 0, "not_potable": 1}
+Classes = {value: key for key, value in Matches.items()}
+Name_to_Value = {
+    **Matches,
+    "nonpotable": 1,
+    "clear": 0,
+    "murky": 1,
+}
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# Similar parameters from Resnet18's training, but smaller batch size and fewer epochs for fine-tuning
+batch = 16
+epoch = 20
+backbone_freeze = 1
+LR = 1e-4
+BackLR = 0.1
+decay = 1e-4
+gradclipnorm = 1.0
+FPS = 1   
+Max_Frames = 100   
+EDGE_VALIDATION_FRACTION = 0.2
+# image prep
+imagetype = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+vidtype = {".mp4", ".webm", ".mov", ".avi", ".mkv"}
+
+# ~~~ Global Functions ~~~
+def _addtargets(path):
+    """
+    Helper function for adding extra data
+    Looks for prefix; like p for potable so it can be reused as more images and videos are added 
+    """
+    prefix = path.stem[:1].lower()
+    if prefix == "n":
+        return "not_potable"
+    if prefix == "p":
+        return "potable"
+    raise ValueError(
+        f"Additional-data filename must start with 'n' or 'p': {path.name}"
+    )
+    
+
 if __name__ == '__main__':
     print("~~~~~˚❀༉‧~~~~~~")
     main()
