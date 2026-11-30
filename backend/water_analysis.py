@@ -2,31 +2,35 @@
 ✧ NP ~ Backend | Supports Video Upload Webpage ~ ✧ 
 
 Flask API - Water AI - Potability Analysis
-Water AI using the ResNet18 architecture from Pytorch framework
+Water AI using either ResNet18 or ResNet20 (depending on frontend selection) to classify water as potable or not potable
 endpoints for analyzing water, retrieving overlay videos, and managing temporary video files
 
-Takes a payload from frontend: uploaded image/video, classifies as potable or not potable, generates visuals for the model's predictions  
+Takes a payload from frontend: uploaded image/video, classifies as potable or not potable, generates visuals for the model's predictions
 Returns a JSON response with the results to view on the frontend
 """
+
 
 # ~~~~ Necessary Imports ~~~~
 # Media Imports
 import base64
-import os
 import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
 # Logic and DL Imports
 import cv2
+from torchvision import transforms
 import numpy as np
 import torch
 import torch.nn.functional as F
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 from PIL import Image, UnidentifiedImageError
-from trainingvideo import WaterCNN, validation_transforms
+from Resnet18 import WaterCNN
+from Resnet20 import ResNet20
+import matplotlib.pyplot as plt
 
-# Model Setup
+
+# ~~~~ Model Setup ~~~~
 water_analysis = Blueprint("water_analysis", __name__)
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BACKEND_DIR.parent
@@ -43,8 +47,21 @@ FEATURE_TILE_GRID_SIZE = 3
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-_MODEL = None
-_MODEL_PATH = None
+MODEL_CONFIGS = {
+    "resnet18": (lambda: WaterCNN(pretrained=False), (
+        "CNNv2.71.pth",
+        "CNNv2.7.pth",
+        "CNNv2.6.pth",
+        "CNNv2.5.pth",
+    )),
+    "resnet20": (ResNet20, (
+        "CNNv2.8.pth",
+        "CNNv2.7_transfer.pth",
+        "CNNv2.6.pth",
+        "CNNv2.5.pth",
+    )),
+}
+
 
 # Sanity Check 
 def _model_path():
