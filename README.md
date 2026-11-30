@@ -9,6 +9,9 @@ Physical Features are given to a trained Residual Network where it classifies th
 After the backend analyzes the input, it returns a decision to the frontend for a user to view. 
 There are also Feature Maps and Visuals for the user to understand the model's vision and focus with the stream shown. 
 
+[![OctoCounts](https://api.octocounts.com/badge/Pavluck/Water_Analysis_LocalDev/branch/main)](https://octocounts.com/github/Pavluck/Water_Analysis_LocalDev/tree/main)
+Badge Ref: https://octocounts.com/
+
 # Project Setup and Run Instructions  
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app)  
 
