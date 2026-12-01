@@ -57,23 +57,40 @@ MODEL_CONFIGS = {
     "resnet20": (ResNet20, (
         "CNNv2.8.pth",
         "CNNv2.7_transfer.pth",
-        "CNNv2.6.pth",
-        "CNNv2.5.pth",
     )),
 }
 
+_MODELS = {}
+
+validation_transforms = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+])
 
 # Sanity Check 
-def _model_path():
+def _model_path(architecture):
     """
     Assumes model is located in the root directory - matches name "CNNv2.5.pth". 
     Raises Error if not found (or renamed)
     """
-    path = PROJECT_DIR / "CNNv2.5.pth"
-
-    if not path.is_file():
+    model_config = MODEL_CONFIGS.get(architecture)
+    if model_config is None:
+        raise ValueError(f"Unsupported Water AI: {architecture}, Please look for Resnet20")
+    checkpoint_names = model_config[1]
+    path = next (
+        (
+            # brute force; see if one exists that can be used
+            candidate for name in checkpoint_names
+            for candidate in (BACKEND_DIR / name, PROJECT_DIR / name)
+            if candidate.is_file()
+    ), None, )
+    # no models found, then error-handling time
+    if path is None:
         raise FileNotFoundError(
             f"Model checkpoint not found: {path}"
+            f"tried Brute Force: No {architecture} model checkpoint found in {BACKEND_DIR} "
+            f"tried Brute Force (again): or {PROJECT_DIR} (expected one of: {', '.join(checkpoint_names)})."
         )
 
     return path
