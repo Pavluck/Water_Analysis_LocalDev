@@ -96,19 +96,28 @@ def _model_path(architecture):
     return path
 
 
-def _load_model():
-  """
-  if model exists - it can be used 
-  """
-    global _MODEL, _MODEL_PATH
-    path = _model_path()
-    if _MODEL is not None and path == _MODEL_PATH:
-        return _MODEL, path
+def _load_model(architecture="resnet18"):
+    """
+    Resnet18 Support
+    """
+    model_config = MODEL_CONFIGS.get(architecture)
+    if model_config is None:
+        raise ValueError(f"Unsupported Water AI architecture: {architecture}")
 
-    model = WaterCNN(num_classes=2, pretrained=False).to(DEVICE)
+    path = _model_path(architecture)
+    model = _MODELS.get(architecture)
+    if model is not None and model[1] == path:
+        return model[0], path
+
+    model = model_config[0]().to(DEVICE)
+
     checkpoint = torch.load(path, map_location=DEVICE, weights_only=True)
-    if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
-        checkpoint = checkpoint["state_dict"]
+    if not isinstance(checkpoint, dict):
+        raise ValueError(f"Model checkpoint has an unsupported format: {path.name}")
+    checkpoint = checkpoint.get(
+        "model_state_dict",
+        checkpoint.get("state_dict", checkpoint),
+    )
     if not isinstance(checkpoint, dict):
         raise ValueError(f"Model checkpoint has an unsupported format: {path.name}")
 
@@ -116,19 +125,27 @@ def _load_model():
         model.load_state_dict(checkpoint)
     except RuntimeError as error:
         raise ValueError(
-            f"Model checkpoint is incompatible with the WaterCNN ResNet18 "
-            f"architecture: {path.name}"
+            f"Something went wrong while loading the model checkpoint: {path.name}"
         ) from error
 
     model.eval()
-    _MODEL = model
-    _MODEL_PATH = path
+    _MODELS[architecture] = (model, path)
     return model, path
 
 
 def _activation_layer(model):
+    """
+    Retrives the last layer from the model
+    """
     backbone = getattr(model, "backbone", model)
-    return backbone.layer4
+    for layer_name in ("layer4","layer3"):
+        # Custom has layer 3, the pretrained uses 4 
+        # check the backbone
+        layer = getattr(backbone, layer_name, None)
+        if layer is not None:
+            return layer
+    # this shouldn't happen with model checking        
+    raise ValueError("The selected model has no supported feature layer?")
 
 
 def _pooled_activation_scores(activations):
@@ -150,12 +167,11 @@ def _pooled_activation_scores(activations):
     ]
 
 
-def _class_saliency_tiles_data_url(
-    activations, gradients, frame_rgb
-):
-  """
-  This is under construction, idea is that tiles populate, and fill in with more focused potable/non-potable visual traits
-  """
+def class_saliency(activations, gradients, frame_rgb):
+    """
+    Prepares the mapping
+    idea is that tiles populate, and fill in with more focused potable/non-potable visual traits
+    """
     frame_height, frame_width = frame_rgb.shape[:2]
     scale = min(256 / frame_width, 256 / frame_height)
     tile_width = max(1, round(frame_width * scale))
