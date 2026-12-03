@@ -1,5 +1,5 @@
 // ~~~~~~~~~ NP Water AI Video Page ~~~~~~~~
-// Formatted Better, Third window fails to display unlike v1 
+// This page allows users to upload a water image or video, or start a live camera stream, and analyzes the input using the ResNet20 model. It displays the analysis results, including model confidence, feature map overlays, Grad-CAM visualizations, and channel activation details
 
 // Dependencies
 import { useEffect, useState } from "react";
@@ -10,8 +10,11 @@ import "./videoupload.css";
 // ~~~~~~~~~~~ Preliminaries ~~~~~~~~~~~~
 const API_BASE_URL =
   process.env.REACT_APP_API_URL || "SECRET"; 
+const ANALYSIS_V2_URL =
+  `${API_BASE_URL.replace(/\/$/, "")}/api/analyze-water/v2`;
+const LIVE_ANALYSIS_INTERVAL_MS = 10_000;
 
-// valid file types for upload, need to test livestream
+// valid file types for upload, need to test webmore
 const SUPPORTED_TYPES = [
   "image/jpeg",
   "image/png",
@@ -29,6 +32,17 @@ function WaterUpload() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [isStartingStream, setIsStartingStream] = useState(false);
+  const [lastLiveUpdate, setLastLiveUpdate] = useState(null);
+  const liveVideoRef = useRef(null);
+  const liveStreamRef = useRef(null);
+  const liveTimerRef = useRef(null);
+  const liveRequestRef = useRef(null);
+  const liveStreamingRef = useRef(false);
+  const liveAnalysisInProgressRef = useRef(false);
+  const liveSessionRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(
     () => () => {
@@ -36,8 +50,23 @@ function WaterUpload() {
     },
     [previewUrl]
   );
-
+  
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      liveStreamingRef.current = false;
+      liveSessionRef.current += 1;
+      if (liveTimerRef.current !== null) {
+        window.clearTimeout(liveTimerRef.current);
+      }
+      liveRequestRef.current?.abort();
+      liveStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+  
   const handleFileChange = (event) => {
+    if (isStreaming || isStartingStream) return;
     const file = event.target.files?.[0];
     setResult(null);
     setError("");
@@ -105,8 +134,181 @@ function WaterUpload() {
     if (input) input.value = "";
   };
 
+  const analyzeLiveFrame = async (sessionId) => {
+    if (!liveStreamingRef.current || sessionId !== liveSessionRef.current) {
+      return;
+    }
+    if (liveAnalysisInProgressRef.current) {
+      liveTimerRef.current = window.setTimeout(
+        () => analyzeLiveFrame(sessionId),
+        250
+      );
+      return;
+    }
+
+    const video = liveVideoRef.current;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      liveTimerRef.current = window.setTimeout(
+        () => analyzeLiveFrame(sessionId),
+        250
+      );
+      return;
+    }
+
+    liveAnalysisInProgressRef.current = true;
+    const analysisStartedAt = Date.now();
+    setIsLoading(true);
+    const controller = new AbortController();
+    liveRequestRef.current = controller;
+
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        throw new Error("The browser could not capture a frame from the camera.");
+      }
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const frame = await new Promise((resolve, reject) => {
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error("The browser could not encode a camera frame."));
+          },
+          "image/jpeg",
+          0.9
+        );
+      });
+
+      if (!liveStreamingRef.current || sessionId !== liveSessionRef.current) {
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", frame, "livestream-frame.jpg");
+      const response = await fetch(ANALYSIS_V2_URL, {
+        method: "POST",
+        body: formData,
+        signal: controller.signal,
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "The server could not analyze this frame.");
+      }
+      if (typeof data.potable !== "boolean") {
+        throw new Error("The server returned an invalid analysis result.");
+      }
+      if (liveStreamingRef.current && sessionId === liveSessionRef.current) {
+        const updatedAt = Date.now();
+        setResult({ ...data, updatedAt });
+        setLastLiveUpdate(updatedAt);
+        setError("");
+      }
+    } catch (requestError) {
+      if (
+        requestError.name !== "AbortError" &&
+        liveStreamingRef.current &&
+        sessionId === liveSessionRef.current
+      ) {
+        setError(
+          requestError instanceof TypeError
+            ? `Could not reach the Water AI at ${API_BASE_URL}. Check that the backend is running and this page's origin is allowed. (CORS)`
+            : requestError.message ||
+              "The camera frame could not be analyzed."
+        );
+      }
+    } finally {
+      liveRequestRef.current = null;
+      liveAnalysisInProgressRef.current = false;
+      setIsLoading(false);
+      if (liveStreamingRef.current && sessionId === liveSessionRef.current) {
+        const delay = Math.max(
+          0,
+          LIVE_ANALYSIS_INTERVAL_MS - (Date.now() - analysisStartedAt)
+        );
+        liveTimerRef.current = window.setTimeout(
+          () => analyzeLiveFrame(sessionId),
+          delay
+        );
+      }
+    }
+  };
+
+  const startLivestream = async () => {
+    if (isLoading || isStartingStream || liveStreamingRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera access requires a supported browser on HTTPS or localhost.");
+      return;
+    }
+
+    clearFile();
+    setResult(null);
+    setLastLiveUpdate(null);
+    setError("");
+    setIsStartingStream(true);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      liveStreamRef.current = stream;
+      const video = liveVideoRef.current;
+      if (!video) {
+        throw new Error("The camera preview could not be started.");
+      }
+      video.srcObject = stream;
+      await video.play();
+      liveStreamingRef.current = true;
+      setIsStreaming(true);
+      const sessionId = ++liveSessionRef.current;
+      analyzeLiveFrame(sessionId);
+    } catch (cameraError) {
+      liveStreamRef.current?.getTracks().forEach((track) => track.stop());
+      liveStreamRef.current = null;
+      liveStreamingRef.current = false;
+      if (mountedRef.current) {
+        setIsStreaming(false);
+        if (cameraError.name === "NotAllowedError") {
+          setError("Camera access was denied. Allow camera access in your browser and try again.");
+        } else if (cameraError.name === "NotFoundError") {
+          setError("No camera was found. Connect a camera and try again.");
+        } else {
+          setError(cameraError.message || "The camera livestream could not be started.");
+        }
+      }
+    } finally {
+      if (mountedRef.current) setIsStartingStream(false);
+    }
+  };
+
+  const stopLivestream = () => {
+    liveStreamingRef.current = false;
+    liveSessionRef.current += 1;
+    if (liveTimerRef.current !== null) {
+      window.clearTimeout(liveTimerRef.current);
+      liveTimerRef.current = null;
+    }
+    liveRequestRef.current?.abort();
+    liveRequestRef.current = null;
+    liveStreamRef.current?.getTracks().forEach((track) => track.stop());
+    liveStreamRef.current = null;
+    if (liveVideoRef.current) liveVideoRef.current.srcObject = null;
+    setIsStreaming(false);
+    setIsLoading(false);
+  };
+
   const isVideo = selectedFile?.type.startsWith("video/");
-  const mediaLabel = isVideo ? "VIDEO FOOTAGE" : "SOURCE IMAGE";
+  const mediaLabel = isStreaming
+    ? "LIVE CAMERA"
+    : isVideo
+      ? "VIDEO FOOTAGE"
+      : "SOURCE IMAGE";
 
   return (
     <main className="water-upload-page">
@@ -116,7 +318,7 @@ function WaterUpload() {
           <span>Water Analysis AI</span>
         </Link>
         <span className="water-upload-model">
-          RESNET · {result?.model || "CNNv2.5"}
+          RESNET · {result?.model || "CNNv2.8"}
         </span>
       </header>
 
@@ -128,12 +330,16 @@ function WaterUpload() {
              
             The Water AI uses a Residual Network model
             It analyzes a body of water, and determines whether it is potable or not. Included is a feature map that shows the model's visual analysis of the water sample. 
+            ResNet20 classifies water samples and displays Grad-CAM overlays
+            showing regions that influenced its prediction.
+            Upload a water image or video, or start a livestream. 
+            Live camera analysis refreshes the prediction and Grad-CAM about every 10 seconds.
             Upload a water image or video to see the model's analysis and a confidence score for whether the water is potable.
           </p>
         </div>
 
         <form onSubmit={handleSubmit}>
-          <div className="water-upload-frames">
+          <div className="water-upload-frames water-upload-frames-v2">
             <section className="water-upload-frame">
               <div className="water-upload-frame-heading">
                 <span><i className="water-upload-dot" />Video Input</span>
